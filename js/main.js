@@ -1,4 +1,4 @@
-import { JOURNEY, CASES, TIERS, TIER_ORDER, FACTS } from './data.js';
+import { JOURNEY, CASES, TIERS, TIER_ORDER, FACTS, CATEGORIES } from './data.js';
 import * as store from './store.js';
 import { sfx, sound } from './audio.js';
 import { icon, startHero } from './sprites.js';
@@ -10,7 +10,7 @@ const GUESSES = 6;
 const EQUATOR = 40075;
 const RANKS = [
   [0, 'Med Student'], [3000, 'Intern'], [8000, 'Resident'],
-  [13000, 'Field Epidemiologist'], [18000, 'Tropical Medicine Fellow'], [23000, 'Legend of the Tropics'],
+  [13000, 'Field Epidemiologist'], [18000, 'Global Health Fellow'], [23000, 'Legend of the Atlas'],
 ];
 const SITE = location.origin + location.pathname;
 
@@ -29,6 +29,26 @@ const h = html => { const t = document.createElement('template'); t.innerHTML = 
 const ARROWS = ['⬆️', '↗️', '➡️', '↘️', '⬇️', '↙️', '⬅️', '↖️'];
 const heat = d3.scaleLinear().domain([0, 0.35, 0.6, 0.8, 1]).range(['#3d6fb6', '#7fc3d9', '#ffe08a', '#ff9e45', '#d8412f']).clamp(true);
 const proximity = km => Math.max(0, Math.round((20000 - km) / 20000 * 100));
+const byName = (a, b) => map.name(a).localeCompare(map.name(b));
+const factBox = (title, text, color, cls = '') =>
+  `<div class="fact ${cls}" style="--c:${color}"><div class="fact-h">${icon('lens', 14)} ${esc(title)}</div><p>${emph(text)}</p></div>`;
+// One-line blurbs for the Question Bank
+const CAT_BLURB = {
+  'Outbreaks': 'Where epidemics started, spread and were stopped.',
+  'Elimination': 'Countries WHO has certified free of a disease.',
+  'Tropical medicine': 'Vector-borne and neglected tropical diseases.',
+  'Epidemiology': 'Where disease clusters, and why.',
+  'Infectious disease': 'The heaviest infectious burdens, country by country.',
+  'Global health': 'How WHO divides up the world.',
+  'Nobel laureates': 'Where the Nobel Prize winners in medicine were born.',
+  'Drug discovery': 'Where landmark drugs were found or made.',
+  'Microbiology': 'Microbes named after places and people.',
+  'Medical firsts': 'Where famous operations and inventions happened first.',
+  'Eponyms': 'The people behind the names of diseases and signs.',
+  'Vaccines': 'Where vaccines were invented.',
+  'Public health': 'Landmark laws, policies and disasters.',
+  'Medical history': 'Healers and physicians who shaped medicine.',
+};
 
 function toast(msg) {
   const t = $('#toast');
@@ -97,6 +117,7 @@ function route() {
   document.body.dataset.screen = r.split('/')[0] || 'home';
   if (r.startsWith('journey')) journey(!r.includes('practice'));
   else if (r.startsWith('case')) mysteryCase(!r.includes('practice'));
+  else if (r.startsWith('bank')) bank();
   else home();
 }
 
@@ -114,7 +135,7 @@ function home() {
       <div class="hero-hud"><span>1UP</span><span>HI-SCORE ${String(st.journey.best).padStart(5, '0')} KM</span><span>DAY ${String(n).padStart(3, '0')}</span></div>
       <div class="hero-title">
         <h1 class="logo-big" aria-label="MedAtlas">MED<span>ATLAS</span></h1>
-        <p class="tagline">TROPICS EDITION</p>
+        <p class="tagline">WORLD EXPEDITION</p>
         <p class="sub">A medical-geography arcade for clinicians, students &amp; map nerds</p>
         <a class="press-start" href="#modes">PRESS START</a>
       </div>
@@ -150,6 +171,7 @@ function home() {
     <div class="ticker" aria-label="Did you know"><div class="ticker-label">DID YOU KNOW?</div><div class="ticker-win"><div class="ticker-track">${facts}</div></div></div>
 
     <div class="home-links">
+      <a class="btn btn-ghost" href="#/bank">QUESTION BANK</a>
       <button class="btn btn-ghost" data-modal="help">HOW TO PLAY</button>
       <button class="btn btn-ghost" data-modal="stats">STATS</button>
       <button class="btn btn-ghost" data-modal="about">ABOUT</button>
@@ -263,7 +285,10 @@ function journey(daily) {
     const gain = tier ? TIERS[tier].km : 0;
     const before = S.km;
     S.km += gain;
-    S.rounds.push({ id: q.id, pick: S.sel, tier });
+    const why = c => (q.why && q.why[c]) || '';
+    const legends = Object.keys(q.key).filter(c => q.key[c] === 'legendary' && c !== S.sel && why(c));
+    const deep = legends.length ? legends[Math.floor(Math.random() * legends.length)] : null;
+    S.rounds.push({ id: q.id, pick: S.sel, tier, deep });
 
     for (const [code, t] of Object.entries(q.key)) map.paint(code, 'ans', TIERS[t].color);
     if (tier) map.paint(S.sel, 'picked');
@@ -278,11 +303,11 @@ function journey(daily) {
     section.classList.add('revealed');
 
     const groups = TIER_ORDER.map(t => {
-      const codes = Object.keys(q.key).filter(c => q.key[c] === t).sort((a, b) => map.name(a).localeCompare(map.name(b)));
+      const codes = Object.keys(q.key).filter(c => q.key[c] === t).sort(byName);
       if (!codes.length) return '';
       return `<div class="ans-group" style="--c:${TIERS[t].color}">
         <div class="ans-tier"><i></i>${TIERS[t].label} <b>+${fmt(TIERS[t].km)}</b></div>
-        <div class="ans-list">${codes.map(c => `<span class="${c === S.sel ? 'me' : ''}">${esc(map.name(c))}</span>`).join('')}</div></div>`;
+        <div class="ans-list">${codes.map(c => `<button type="button" class="chip ${c === S.sel ? 'me' : ''}" data-c="${c}" ${why(c) ? '' : 'disabled'}>${esc(map.name(c))}</button>`).join('')}</div></div>`;
     }).join('');
     const last = S.i === ROUNDS - 1;
     panel.innerHTML = `${hud()}
@@ -291,16 +316,28 @@ function journey(daily) {
         <div class="result-top"><span class="result-badge">${tier ? TIERS[tier].label.toUpperCase() : 'MISS'}</span><span class="result-km">+${fmt(gain)} KM</span></div>
         <div class="result-pick">${esc(map.name(S.sel))} ${tier ? '✔' : '✘'}</div>
       </div>
+      ${tier && why(S.sel) ? factBox(`Why ${map.name(S.sel)}?`, why(S.sel), color) : ''}
       <div class="pick-row sticky"><button class="btn btn-big next">${last ? 'FINISH ▶' : 'NEXT ▶'}</button></div>
       <p class="note">${esc(q.note)}</p>
+      ${deep ? factBox(`Deepest cut: ${map.name(deep)}`, why(deep), TIERS.legendary.color, 'deep') : ''}
       <a class="source" href="${q.source[1]}" target="_blank" rel="noopener">SOURCE: ${esc(q.source[0])} ↗</a>
-      <div class="answers"><div class="answers-h">ALL ${Object.keys(q.key).length} ANSWERS</div>${groups}</div>`;
+      <div class="answers"><div class="answers-h">ALL ${Object.keys(q.key).length} ANSWERS<small>Tap a country to see why it counts</small></div>${groups}</div>`;
     odometer($('.odo-num', panel), before, S.km);
     const banner = h(`<div class="pop-banner" style="--c:${color}">${tier ? `${TIERS[tier].label.toUpperCase()}! +${fmt(gain)} KM` : 'MISS!'}</div>`);
     wrap.appendChild(banner);
     setTimeout(() => banner.remove(), 1500);
     $('.next', panel).addEventListener('click', next);
     $('.next', panel).focus({ preventScroll: true });
+    const af = h('<p class="ans-fact"></p>');
+    panel.querySelectorAll('.chip[data-c]').forEach(b => b.addEventListener('click', () => {
+      const c = b.dataset.c, on = b.classList.contains('on');
+      panel.querySelectorAll('.chip.on').forEach(x => x.classList.remove('on'));
+      if (on) { af.remove(); return; }
+      b.classList.add('on');
+      af.innerHTML = `<b>${esc(map.name(c))}.</b> ${emph(why(c))}`;
+      b.closest('.ans-group').appendChild(af);
+      sfx.select();
+    }));
   }
 
   function next() {
@@ -325,6 +362,15 @@ function journey(daily) {
     return `MedAtlas ${res.daily === false ? 'Journey (practice)' : `Journey #${res.n}`} 🧭\n${emo}  ${fmt(res.km)} km\n${res.rank}\n${SITE}`;
   }
 
+  // One fact per round for the recap: why your pick counts, or one you could have pinned
+  function roundFact(q, r) {
+    if (!q || !q.why) return '';
+    const w = q.why;
+    if (r.tier && w[r.pick]) return `<p class="er-fact">${emph(w[r.pick])}</p>`;
+    const alt = (r.deep && w[r.deep]) ? r.deep : Object.keys(q.key).find(c => w[c]);
+    return alt ? `<p class="er-fact"><b>${r.tier ? 'Also' : 'You could have pinned'} ${esc(map.name(alt))}:</b> ${emph(w[alt])}</p>` : '';
+  }
+
   function showSummary(res, already) {
     const qById = Object.fromEntries(JOURNEY.map(q => [q.id, q]));
     const nr = nextRank(res.km);
@@ -346,9 +392,10 @@ function journey(daily) {
         <div class="end-km"><span>${fmt(res.km)}</span> KM</div>
         <div class="end-rank">${icon('trophy', 22)} ${esc(res.rank)}</div>
         <div class="end-sub">${(res.km / EQUATOR * 100).toFixed(1)}% of the way around the equator${nr ? ` · ${fmt(nr[0] - res.km)} km to ${esc(nr[1])}` : ''}</div>
+        <div class="end-h">${icon('lens', 14)} WHAT YOU LEARNED</div>
         <ol class="end-rounds">${res.rounds.map(r => {
           const q = qById[r.id];
-          return `<li style="--c:${r.tier ? TIERS[r.tier].color : '#6b6658'}"><i></i><span class="er-q">${q ? icon(q.icon, 14) : ''} ${esc(q ? q.cat : r.id)}</span><span class="er-a">${esc(map.name(r.pick))}</span><b>${r.tier ? '+' + fmt(TIERS[r.tier].km) : 'MISS'}</b></li>`;
+          return `<li style="--c:${r.tier ? TIERS[r.tier].color : '#6b6658'}"><i></i><span class="er-q">${q ? icon(q.icon, 14) : ''} ${esc(q ? q.cat : r.id)}</span><span class="er-a">${esc(map.name(r.pick))}</span><b>${r.tier ? '+' + fmt(TIERS[r.tier].km) : 'MISS'}</b>${roundFact(q, r)}</li>`;
         }).join('')}</ol>
         ${daily ? `<div class="end-next">NEXT DAILY IN <b class="cd">--:--:--</b></div>` : ''}
         <div class="end-btns">
@@ -356,7 +403,7 @@ function journey(daily) {
           <a class="btn btn-teal" href="#/journey/practice">${daily ? 'PRACTICE' : 'PLAY AGAIN'}</a>
           <a class="btn btn-ghost" href="#/">HOME</a>
           <button class="btn btn-ghost view">VIEW MAP</button>
-        </div>`, { onClose: () => stopCount && stopCount() });
+        </div>`, { cls: 'mid', onClose: () => stopCount && stopCount() });
       section.appendChild(o);
       if ($('.cd', o)) stopCount = countdown($('.cd', o));
       $('.share', o).addEventListener('click', () => share(shareText({ ...res, daily })));
@@ -415,7 +462,8 @@ function mysteryCase(daily) {
       <div class="hud"><div class="hud-round">${label}<b>${S.over ? (S.won ? 'CASE CLOSED' : 'CASE COLD') : `GUESS ${S.guesses.length + 1}/${GUESSES}`}</b></div><div class="lives">${lives}</div></div>
       <div class="dossier">
         <div class="stamp">${S.over ? (S.won ? 'SOLVED' : 'UNSOLVED') : 'CONFIDENTIAL'}</div>
-        <div class="dossier-h">${icon('lens', 16)} WHERE IN THE WORLD?</div>
+        <div class="dossier-h">${icon('lens', 16)} ${S.over ? esc(map.name(kase.a)).toUpperCase() : 'WHERE IN THE WORLD?'}</div>
+        ${S.over ? `<p class="dossier-sum">${emph(kase.sum)}</p>` : ''}
         <ol class="clues">${kase.c.map((c, k) => k < shown
           ? `<li class="${k === shown - 1 && !S.over ? 'new' : ''}"><span class="cn">${k + 1}</span><p>${esc(c)}</p></li>`
           : `<li class="locked"><span class="cn">${k + 1}</span><p>CLASSIFIED · unlocks after guess ${k}</p></li>`).join('')}</ol>
@@ -426,7 +474,7 @@ function mysteryCase(daily) {
         <div class="pick-name empty">Click a country on the map</div>
         <div class="pick-row"><button class="btn btn-big btn-red guess" disabled>GUESS</button></div>
       </div>`}
-      ${S.over ? `<div class="pick-row"><button class="btn btn-big show-res">RESULTS</button></div>
+      ${S.over ? `<div class="pick-row"><button class="btn btn-big show-res">OPEN CASE FILE</button></div>
         <a class="source" href="${kase.s}" target="_blank" rel="noopener">READ MORE ABOUT THESE CLUES ↗</a>` : ''}`;
     if (!S.over) {
       $('.pick', panel).insertBefore(searchBox((id, pt) => map.emit('pick', id, pt)), $('.pick-row', panel));
@@ -487,19 +535,32 @@ function mysteryCase(daily) {
   function results() {
     const st = store.load().case;
     const max = Math.max(1, ...st.dist);
+    const seen = S.won ? S.guesses.length : GUESSES;
+    const quip = S.won ? ['Diagnosed on first look!', 'Sharp clinical eye.', 'Solid workup.', 'Got there with the full history.', 'Close call, but correct.', 'Saved by the last clue!'][S.guesses.length - 1] : 'Even the best differential misses sometimes.';
     const o = overlay(`
-      <div class="end-title ${S.won ? '' : 'cold'}">${S.won ? 'CASE CLOSED!' : 'CASE GONE COLD'}</div>
-      <div class="end-km"><span>${S.won ? S.guesses.length : 'X'}</span>/${GUESSES}</div>
-      <div class="end-rank">${icon(S.won ? 'trophy' : 'lens', 22)} The answer was <b>${esc(map.name(kase.a))}</b></div>
-      <p class="end-sub">${S.won ? ['Diagnosed on first look!', 'Sharp clinical eye.', 'Solid workup.', 'Got there with the full history.', 'Close call, but correct.', 'Saved by the last clue!'][S.guesses.length - 1] : 'Even the best differential misses sometimes.'}</p>
-      <div class="dist">${st.dist.map((v, k) => `<div class="dist-row ${S.won && k === S.guesses.length - 1 ? 'me' : ''}"><span>${k < 6 ? k + 1 : 'X'}</span><i style="width:${Math.max(6, v / max * 100)}%">${v}</i></div>`).join('')}</div>
-      ${daily ? `<div class="end-next">NEXT CASE IN <b class="cd">--:--:--</b></div>` : ''}
-      <div class="end-btns">
-        <button class="btn btn-big share">SHARE ${icon('heart', 14)}</button>
-        <a class="btn btn-teal again" href="#/case/practice">${daily ? 'PRACTICE' : 'NEW CASE'}</a>
-        <a class="btn btn-ghost" href="#/">HOME</a>
-        <button class="btn btn-ghost view">VIEW MAP</button>
-      </div>`, { onClose: () => stopCount && stopCount() });
+      <div class="debrief">
+        <div class="df-main">
+          <div class="df-kicker">${icon('lens', 14)} ${label} · ${S.won ? 'SOLVED' : 'UNSOLVED'}</div>
+          <h2 class="df-title">${esc(map.name(kase.a))}</h2>
+          <p class="df-sum">${emph(kase.sum)}</p>
+          <div class="df-h">THE EVIDENCE${seen < GUESSES ? `<small>${GUESSES - seen} bonus clue${GUESSES - seen > 1 ? 's' : ''} you didn’t need</small>` : ''}</div>
+          <ol class="clues df-clues">${kase.c.map((c, k) => `<li class="${k >= seen ? 'bonus' : ''}"><span class="cn">${k + 1}</span><p>${esc(c)}${k >= seen ? ' <i class="tag">BONUS</i>' : ''}</p></li>`).join('')}</ol>
+          <a class="source" href="${kase.s}" target="_blank" rel="noopener">READ MORE ABOUT THIS CASE ↗</a>
+        </div>
+        <div class="df-side">
+          <div class="end-title ${S.won ? '' : 'cold'}">${S.won ? 'CASE CLOSED!' : 'CASE GONE COLD'}</div>
+          <div class="end-km"><span>${S.won ? S.guesses.length : 'X'}</span>/${GUESSES}</div>
+          <p class="end-sub">${quip}</p>
+          <div class="dist">${st.dist.map((v, k) => `<div class="dist-row ${S.won && k === S.guesses.length - 1 ? 'me' : ''}"><span>${k < 6 ? k + 1 : 'X'}</span><i style="width:${Math.max(6, v / max * 100)}%">${v}</i></div>`).join('')}</div>
+          ${daily ? `<div class="end-next">NEXT CASE IN <b class="cd">--:--:--</b></div>` : ''}
+          <div class="end-btns">
+            <button class="btn btn-big share">SHARE ${icon('heart', 14)}</button>
+            <a class="btn btn-teal again" href="#/case/practice">${daily ? 'PRACTICE' : 'NEW CASE'}</a>
+            <a class="btn btn-ghost" href="#/">HOME</a>
+            <button class="btn btn-ghost view">VIEW MAP</button>
+          </div>
+        </div>
+      </div>`, { cls: 'wide', onClose: () => stopCount && stopCount() });
     section.appendChild(o);
     if ($('.cd', o)) stopCount = countdown($('.cd', o));
     $('.share', o).addEventListener('click', () => share(shareText()));
@@ -536,6 +597,76 @@ function mysteryCase(daily) {
   };
 }
 
+// ───────────────────────── QUESTION BANK ─────────────────────────
+function bank() {
+  const n = store.dailyNumber();
+  // Spoiler guard: today's dailies stay locked until played
+  const lockedQ = new Set(store.todaysJourney() ? [] : store.dailyJourney(JOURNEY, ROUNDS, n).map(q => q.id));
+  const todaysCase = store.todaysCase() ? null : store.dailyCase(CASES, n);
+  const lock = (title, msg) => `<details class="bq locked"><summary><span class="bq-p">${title}</span><span class="bq-n">🔒 TODAY’S DAILY</span></summary><p class="fine">${msg}</p></details>`;
+  const qHtml = q => {
+    if (lockedQ.has(q.id)) return lock(emph(q.prompt), 'This one is in today’s Journey. Play it first and the answers unlock here.');
+    const tiers = TIER_ORDER.map(t => {
+      const codes = Object.keys(q.key).filter(c => q.key[c] === t).sort(byName);
+      return `<div class="bq-tier" style="--c:${TIERS[t].color}"><div class="ans-tier"><i></i>${TIERS[t].label} <b>+${fmt(TIERS[t].km)} km</b></div>
+        <ul>${codes.map(c => `<li><b>${esc(map.name(c))}</b>${q.why && q.why[c] ? ` ${emph(q.why[c])}` : ''}</li>`).join('')}</ul></div>`;
+    }).join('');
+    return `<details class="bq"><summary><span class="bq-p">${emph(q.prompt)}</span><span class="bq-n">${Object.keys(q.key).length} ANSWERS</span></summary>
+      <div class="bq-body"><p class="note">${esc(q.note)}</p>${tiers}<a class="source" href="${q.source[1]}" target="_blank" rel="noopener">SOURCE: ${esc(q.source[0])} ↗</a></div></details>`;
+  };
+  const caseHtml = c => c === todaysCase ? lock('Today’s mystery case', 'Solve today’s case first and its file unlocks here.')
+    : `<details class="bq"><summary><span class="bq-p"><b>${esc(map.name(c.a))}</b></span><span class="bq-n">CASE FILE</span></summary>
+      <div class="bq-body"><p class="note">${emph(c.sum)}</p><ol class="clues">${c.c.map((t, k) => `<li><span class="cn">${k + 1}</span><p>${esc(t)}</p></li>`).join('')}</ol>
+      <a class="source" href="${c.s}" target="_blank" rel="noopener">READ MORE ↗</a></div></details>`;
+  const cases = [...CASES].sort((a, b) => (a === todaysCase) - (b === todaysCase) || byName(a.a, b.a));
+  if (todaysCase) cases.unshift(cases.pop());
+  const sample = q => JOURNEY.find(x => x.cat === q);
+  app.innerHTML = `
+  <section class="bank">
+    <header class="bank-head px">
+      <h1>${icon('lens', 26)} QUESTION BANK</h1>
+      <p>Every question in MedAtlas, with every accepted answer and the fact behind it. Study before you play, check an answer after, or use it to suggest new questions.</p>
+      <p class="fine">${JOURNEY.length} Journey questions across ${CATEGORIES.length} categories · ${CASES.length} Mystery Cases · today’s dailies stay locked until you play them.</p>
+      <input class="bank-search" type="search" placeholder="Search a country, disease or person…" aria-label="Search the question bank">
+      <nav class="bank-cats" aria-label="Categories">
+        <button class="chip on" data-f="">All</button>
+        ${CATEGORIES.map(c => `<button class="chip" data-f="${esc(c)}">${icon(sample(c).icon, 14)} ${esc(c)} <b>${JOURNEY.filter(q => q.cat === c).length}</b></button>`).join('')}
+        <button class="chip" data-f="cases">${icon('lens', 14)} Mystery Cases <b>${CASES.length}</b></button>
+      </nav>
+    </header>
+    ${CATEGORIES.map(c => `<div class="bank-sec" data-f="${esc(c)}">
+      <h2>${icon(sample(c).icon, 20)} ${esc(c)}</h2><p class="bank-blurb">${esc(CAT_BLURB[c] || '')}</p>
+      ${JOURNEY.filter(q => q.cat === c).map(qHtml).join('')}</div>`).join('')}
+    <div class="bank-sec" data-f="cases">
+      <h2>${icon('lens', 20)} Mystery Cases</h2><p class="bank-blurb">Every case file: the story, then the six clues from obscure to obvious.</p>
+      <div class="bank-cases">${cases.map(caseHtml).join('')}</div></div>
+    <p class="bank-empty fine" hidden>Nothing matches that search.</p>
+    <footer class="site-foot">${icon('cross', 12)} Spotted an error or have a question idea? Open an issue on the project’s GitHub page.</footer>
+  </section>`;
+  let f = '';
+  const input = $('.bank-search');
+  const apply = () => {
+    const term = input.value.trim().toLowerCase();
+    let any = false;
+    app.querySelectorAll('.bank-sec').forEach(sec => {
+      let vis = 0;
+      sec.querySelectorAll('details').forEach(d => {
+        const hit = !term || d.textContent.toLowerCase().includes(term);
+        d.hidden = !hit; if (hit) vis++;
+        if (term.length >= 3 && hit && !d.classList.contains('locked')) d.open = true;
+      });
+      sec.hidden = (f && sec.dataset.f !== f) || !vis;
+      if (!sec.hidden) any = true;
+    });
+    $('.bank-empty').hidden = any;
+  };
+  input.addEventListener('input', apply);
+  app.querySelectorAll('.bank-cats .chip').forEach(b => b.addEventListener('click', () => {
+    app.querySelectorAll('.bank-cats .chip').forEach(x => x.classList.toggle('on', x === b));
+    f = b.dataset.f; apply(); sfx.select();
+  }));
+}
+
 // ───────────────────────── modals ─────────────────────────
 function closeModal() { const m = $('#modal'); if (m.open) m.close(); }
 function openModal(kind) {
@@ -545,8 +676,9 @@ function openModal(kind) {
     <h2>HOW TO PLAY</h2>
     <h3>${icon('ship', 20)} JOURNEY</h3>
     <ul>
-      <li>Five questions. Each has <b>at least 8</b> correct countries.</li>
+      <li>Five questions. Each has <b>at least 12</b> correct countries, with at least one in every rarity tier.</li>
       <li>Click a country on the map (or type its name), then <b>LOCK IN</b>. One pin per question.</li>
+      <li>After each pin you’ll see why your answer counts, plus a fact about one of the rarest answers.</li>
       <li>Every correct answer scores, but rarer answers carry you farther:</li>
     </ul>
     <ul class="tier-key big">${TIER_ORDER.map(t => `<li style="--c:${TIERS[t].color}"><i></i>${TIERS[t].label}<b>+${fmt(TIERS[t].km)} km</b></li>`).join('')}<li style="--c:#6b6658"><i></i>Miss<b>+0 km</b></li></ul>
@@ -562,7 +694,8 @@ function openModal(kind) {
       <li>Scroll or pinch to zoom, drag to pan. Tiny nations have a small circle you can click.</li>
       <li>Hover a country to see its name. Press <b>Enter</b> to lock in.</li>
       <li>The daily puzzles are the same for everyone and reset at midnight. Practice as much as you like.</li>
-    </ul>`;
+    </ul>
+    <p class="fine">Want to study? Every question, answer and fact is in the <a href="#/bank">Question Bank</a>.</p>`;
   else if (kind === 'stats') {
     const st = store.load(), j = st.journey, c = st.case;
     const max = Math.max(1, ...c.dist);
@@ -583,7 +716,7 @@ function openModal(kind) {
       <p class="fine">Stats live in this browser only.</p>`;
   } else body.innerHTML = `
     <h2>ABOUT</h2>
-    <p>MedAtlas is a medical-geography trivia game: outbreaks, eliminations, Nobel laureates, drug discovery and the places where medicine happened.</p>
+    <p>MedAtlas is a medical-geography trivia game: outbreaks, eliminations, Nobel laureates, drug discovery, eponyms, vaccines and the places where medicine happened. Browse every category in the <a href="#/bank">Question Bank</a>.</p>
     <h3>${icon('cross', 18)} EDITORIAL RULES</h3>
     <ul>
       <li>Every Journey question has a closed, checkable answer set (an official list or register) with a source link.</li>
@@ -592,7 +725,7 @@ function openModal(kind) {
     </ul>
     <p>Spotted an error? Open an issue on the project’s GitHub page.</p>
     <h3>${icon('globe', 18)} CREDITS</h3>
-    <p class="fine">Map: Natural Earth via world-atlas (public domain). Rendering: d3 and topojson (ISC/BSD). Fonts: Press Start 2P, Pixelify Sans, VT323 (SIL OFL). Inspired by Worldle and Farflung.</p>`;
+    <p class="fine">Map: Natural Earth via world-atlas (public domain). Rendering: d3 and topojson (ISC/BSD). Fonts: Press Start 2P, Space Mono, VT323 (SIL OFL). Inspired by Worldle and Farflung.</p>`;
   m.showModal();
 }
 
@@ -613,6 +746,10 @@ function chrome() {
 
 async function boot() {
   chrome();
+  // Ranks were renamed when the game left its tropics-only edition
+  const st = store.load(), rr = st.journey.ranks || {};
+  for (const [o, nw] of [['Tropical Medicine Fellow', 'Global Health Fellow'], ['Legend of the Tropics', 'Legend of the Atlas']])
+    if (rr[o]) { rr[nw] = (rr[nw] || 0) + rr[o]; delete rr[o]; store.save(); }
   const bar = $('#boot .boot-bar i');
   try {
     const res = await fetch('data/world-50m.json');
